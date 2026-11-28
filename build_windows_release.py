@@ -16,6 +16,8 @@ SOURCE_FILES = (
     "setup_opencode_jev.bat",
     "setup_opencode_jev.py",
     "jev_router.py",
+    "jev_review.py",
+    "jev_review.html",
 )
 # A safety net for known Polza token formats, not a substitute for reviewing sources.
 PLACEHOLDERS = {"sk-polza-PASTE-YOUR-KEY-HERE", "sk-polza-..."}

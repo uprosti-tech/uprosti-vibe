@@ -7,7 +7,7 @@ from urllib.error import HTTPError, URLError
 import jev_updates as updates
 
 
-def release(tag="v0.3.0", assets=None):
+def release(tag="v0.4.0", assets=None):
     return {
         "tag_name": tag,
         "html_url": f"{updates.RELEASE_BASE}/tag/{tag}",
@@ -17,7 +17,7 @@ def release(tag="v0.3.0", assets=None):
     }
 
 
-def asset(name, tag="v0.3.0"):
+def asset(name, tag="v0.4.0"):
     return {
         "name": name,
         "state": "uploaded",
@@ -31,7 +31,7 @@ class UpdateTests(unittest.TestCase):
             return updates.check_for_updates(system=system, machine=machine)
 
     def test_version_comparison_and_no_downgrade(self):
-        for tag, expected in [("v0.2.0", "up_to_date"), ("v0.1.99", "up_to_date"),
+        for tag, expected in [("v0.3.0", "up_to_date"), ("v0.2.99", "up_to_date"),
                               ("v0.10.0", "update_no_package"), ("v1.0.0", "update_no_package")]:
             with self.subTest(tag=tag):
                 result = self.check(release(tag))
@@ -40,8 +40,8 @@ class UpdateTests(unittest.TestCase):
                     self.assertIsNone(result.release_url)
 
     def test_strict_stable_tags(self):
-        for tag in ["0.3.0", "v0.3", "v0.3.0-rc1", "v0.3.0+build", "v00.3.0",
-                    "v0.03.0", "v0.3.0\n", "V0.3.0", "v-1.0.0", "v٠.3.0", None]:
+        for tag in ["0.4.0", "v0.4", "v0.4.0-rc1", "v0.4.0+build", "v00.4.0",
+                    "v0.04.0", "v0.4.0\n", "V0.4.0", "v-1.0.0", "v٠.4.0", None]:
             with self.subTest(tag=tag):
                 self.assertEqual(self.check(release(tag)).status, "error")
 
@@ -68,7 +68,7 @@ class UpdateTests(unittest.TestCase):
                 result = self.check(release(assets=[asset(name)]), system, machine)
                 self.assertEqual(result.status, "update_available")
                 self.assertEqual(result.asset_name, name)
-                self.assertEqual(result.release_url, f"{updates.RELEASE_BASE}/tag/v0.3.0")
+                self.assertEqual(result.release_url, f"{updates.RELEASE_BASE}/tag/v0.4.0")
 
     def test_unavailable_unsupported_or_unuploaded(self):
         name = updates.asset_name_for_platform("Darwin", "arm64")
@@ -81,18 +81,18 @@ class UpdateTests(unittest.TestCase):
                 result = self.check(release(assets=assets), system, machine)
                 self.assertEqual(result.status, "update_no_package")
                 self.assertIsNone(result.asset_name)
-                self.assertEqual(result.release_url, f"{updates.RELEASE_BASE}/tag/v0.3.0")
+                self.assertEqual(result.release_url, f"{updates.RELEASE_BASE}/tag/v0.4.0")
 
     def test_unsafe_release_urls(self):
         urls = [
-            "http://github.com/uprosti-tech/uprosti-vibe/releases/tag/v0.3.0",
-            "https://github.com.evil.example/uprosti-tech/uprosti-vibe/releases/tag/v0.3.0",
-            "https://github.com@evil.example/uprosti-tech/uprosti-vibe/releases/tag/v0.3.0",
-            "https://github.com:443/uprosti-tech/uprosti-vibe/releases/tag/v0.3.0",
-            "https://github.com/other/uprosti-vibe/releases/tag/v0.3.0",
-            f"{updates.RELEASE_BASE}/tag/v0.3.0?next=https://evil.example",
-            f"{updates.RELEASE_BASE}/tag/v0.3.0#fragment",
-            f"{updates.RELEASE_BASE}/tag/%76%30.3.0",
+            "http://github.com/uprosti-tech/uprosti-vibe/releases/tag/v0.4.0",
+            "https://github.com.evil.example/uprosti-tech/uprosti-vibe/releases/tag/v0.4.0",
+            "https://github.com@evil.example/uprosti-tech/uprosti-vibe/releases/tag/v0.4.0",
+            "https://github.com:443/uprosti-tech/uprosti-vibe/releases/tag/v0.4.0",
+            "https://github.com/other/uprosti-vibe/releases/tag/v0.4.0",
+            f"{updates.RELEASE_BASE}/tag/v0.4.0?next=https://evil.example",
+            f"{updates.RELEASE_BASE}/tag/v0.4.0#fragment",
+            f"{updates.RELEASE_BASE}/tag/%76%30.4.0",
         ]
         for url in urls:
             with self.subTest(url=url):
@@ -102,8 +102,8 @@ class UpdateTests(unittest.TestCase):
 
     def test_unsafe_asset_url_and_duplicate_asset(self):
         name = updates.asset_name_for_platform("Darwin", "arm64")
-        for url in ["https://evil.example/file.zip", f"{updates.RELEASE_BASE}/download/v0.2.0/{name}",
-                    f"{updates.RELEASE_BASE}/download/v0.3.0/{name}?x=1", None]:
+        for url in ["https://evil.example/file.zip", f"{updates.RELEASE_BASE}/download/v0.3.0/{name}",
+                    f"{updates.RELEASE_BASE}/download/v0.4.0/{name}?x=1", None]:
             with self.subTest(url=url):
                 bad = asset(name)
                 bad["browser_download_url"] = url

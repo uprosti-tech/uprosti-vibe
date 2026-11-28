@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import secrets
 import subprocess
 import sys
 from tempfile import NamedTemporaryFile
@@ -102,6 +103,10 @@ class Launcher:
         self.port = tk.StringVar(value=os.environ.get("JEV_ROUTER_PORT", "8787"))
         self.auto_setup = tk.BooleanVar(value=True)
         self.make_default = tk.BooleanVar(value=False)
+        # Review access is opt-in for this GUI session, never a saved preference.
+        self.review_enabled = tk.BooleanVar(value=False)
+        self.review_token = tk.StringVar(value="")
+        self.review_address = tk.StringVar(value="")
         self.preferences = preferences_path()
         selected = load_selection(self.preferences)
         if selected is None:
@@ -249,7 +254,18 @@ class Launcher:
         wrapped(panel, textvariable=self.setup_status, color=muted).pack(anchor="w", pady=(4, 0))
 
         separator()
-        label(panel, "04  /  УПРАВЛЕНИЕ", font=("TkDefaultFont", 10, "bold"), color=muted).pack(anchor="w")
+        label(panel, "04  /  ЛОКАЛЬНЫЙ РАЗБОР", font=("TkDefaultFont", 10, "bold"), color=muted).pack(anchor="w")
+        checkbox(panel, "Разрешить локальный разбор для этого запуска", self.review_enabled).pack(anchor="w", fill="x", pady=(8, 2))
+        wrapped(panel, "После запуска откройте адрес ниже и вручную введите код. Код появится при создании процесса. Сам по себе доступ не включает сбор текстов: "
+                "его нужно отдельно подтвердить на локальной странице. Анализ отправляет выбранный текст в Polza и может быть платным. "
+                "Не передавайте код другим и используйте только доверенный компьютер.", color=muted).pack(anchor="w", pady=(4, 8))
+        wrapped(panel, textvariable=self.review_address, color=muted).pack(anchor="w")
+        label(panel, "Код доступа (можно выделить и скопировать):", color=muted).pack(anchor="w", pady=(6, 2))
+        self.review_entry = ttk.Entry(panel, textvariable=self.review_token, state="readonly")
+        self.review_entry.pack(fill="x", ipady=4)
+
+        separator()
+        label(panel, "05  /  УПРАВЛЕНИЕ", font=("TkDefaultFont", 10, "bold"), color=muted).pack(anchor="w")
         status_row = tk.Frame(panel, background=bg)
         status_row.pack(fill="x", pady=(10, 12))
         tk.Frame(status_row, background=mint, width=10, height=10).pack(side="left", anchor="n", pady=4, padx=(0, 10))
@@ -351,8 +367,12 @@ class Launcher:
             self.status.set("Введите действительный ключ Polza или задайте POLZA_API_KEY.")
             return
         env = dict(os.environ, POLZA_API_KEY=key, JEV_ROUTER_PORT=str(port), PYTHONIOENCODING="utf-8")
-        # The checkboxes are authoritative; the CLI normally merges both sources.
+        # GUI choices are authoritative, including when the parent has a review token.
         env.pop("JEV_DISABLE_TIERS", None)
+        env.pop("JEV_REVIEW_TOKEN", None)
+        token = secrets.token_urlsafe(32) if self.review_enabled.get() else ""
+        if token:
+            env["JEV_REVIEW_TOKEN"] = token
         if getattr(sys, "frozen", False):
             env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
         try:
@@ -364,6 +384,7 @@ class Launcher:
         except (OSError, ValueError):
             self.status.set("Не удалось создать процесс Jev Router.")
             return
+        self.review_token.set(token)
         self.address = f"http://127.0.0.1:{port}"
         self.events = queue.SimpleQueue()
         Thread(target=watch_output, args=(self.process.stdout, f"Jev Router listening on {self.address}",
@@ -373,6 +394,11 @@ class Launcher:
         self.setup_status.set("")
         self.status.set("Роутер запускается…")
         self.update_controls()
+
+    def clear_review_access(self):
+        self.review_enabled.set(False)
+        self.review_token.set("")
+        self.review_address.set("")
 
     def tick(self):
         if hasattr(self, "update_events"):
@@ -394,6 +420,7 @@ class Launcher:
                     status = f"Роутер завершился (код {code})."
                 self.process = None
                 self.events = None
+                self.clear_review_access()
                 self.state = "idle"
                 self.status.set(status)
                 self.update_controls()
@@ -404,6 +431,8 @@ class Launcher:
                     event = None
                 if event == "ready":
                     self.state = "running"
+                    if self.review_token.get():
+                        self.review_address.set(f"Локальная страница: {self.address}/jev-review")
                     self.status.set(f"Роутер работает: {self.address}/v1")
                     self.update_controls()
                     if self.auto_setup.get():
@@ -432,6 +461,7 @@ class Launcher:
         if self.process is None or self.state == "stopping":
             return
         self.stop_status = status
+        self.clear_review_access()
         self.state = "stopping"
         self.status.set("Роутер останавливается…")
         self.deadline = monotonic() + 2

@@ -15,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 # Change this single value when preparing a new GUI release.
-APP_VERSION = "v0.2.0"
+APP_VERSION = "v0.3.0"
 API_URL = "https://api.github.com/repos/uprosti-tech/uprosti-vibe/releases/latest"
 RELEASE_BASE = "https://github.com/uprosti-tech/uprosti-vibe/releases"
 TIMEOUT_SECONDS = 10

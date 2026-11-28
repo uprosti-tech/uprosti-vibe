@@ -5,7 +5,7 @@ a = Analysis(
     ['jev_gui.py'],
     pathex=[],
     binaries=[],
-    datas=[],
+    datas=[('jev_review.html', '.')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

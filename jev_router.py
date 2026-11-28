@@ -20,11 +20,14 @@ Goose отправляет запрос с моделью "auto" -> Jev выби
 import hashlib
 import json
 import os
+import secrets
 import time
 from threading import Lock
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from jev_review import REVIEW_MODEL, ReviewStore, analyze_text
 
 POLZA = os.environ.get("POLZA_BASE", "https://polza.ai/api")
 KEY = os.environ.get("POLZA_API_KEY", "").strip()
@@ -185,6 +188,11 @@ SESSION_TTL = 1800
 SESSION_LIMIT = 1024
 sessions = {}
 sessions_lock = Lock()
+review_store = ReviewStore()
+review_token = os.environ.get("JEV_REVIEW_TOKEN", "")
+if len(review_token) < 32 or not review_token.isascii():
+    review_token = ""
+review_analysis_lock = Lock()
 
 
 def pinned_tier(key):
@@ -498,6 +506,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        if ctype.startswith("text/html"):
+            self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(data)
 
@@ -514,6 +528,39 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
 
     def do_GET(self):
+        if self.path == "/jev-review":
+            port = self.server.server_port
+            if self.headers.get("Host") not in {f"127.0.0.1:{port}", f"localhost:{port}"}:
+                self.send_bytes(403, "text/plain", b"Forbidden")
+                return
+            path = os.path.join(os.path.dirname(__file__), "jev_review.html")
+            try:
+                with open(path, "rb") as page:
+                    data = page.read()
+            except OSError:
+                self.send_bytes(404, "text/plain", b"Review page unavailable")
+                return
+            self.send_bytes(200, "text/html; charset=utf-8", data)
+            return
+        if self.path.startswith("/jev-review/api/"):
+            if not self._review_authorized(write=False):
+                return
+            if self.path == "/jev-review/api/state":
+                data = review_store.state()
+                self.send_bytes(200, "application/json", json.dumps(data).encode())
+            elif self.path == "/jev-review/api/items":
+                data = {"items": review_store.items()}
+                self.send_bytes(200, "application/json", json.dumps(data, ensure_ascii=False).encode())
+            elif self.path.startswith("/jev-review/api/items/"):
+                item_id = self.path.removeprefix("/jev-review/api/items/")
+                item = review_store.get(item_id)
+                if item is None:
+                    self.send_bytes(404, "application/json", b'{"error":"not found"}')
+                else:
+                    self.send_bytes(200, "application/json", json.dumps(item, ensure_ascii=False).encode())
+            else:
+                self.send_bytes(404, "application/json", b'{"error":"not found"}')
+            return
         if self.path.rstrip("/").endswith("/models"):
             ids = ["auto"] + [TIERS[name]["model"] for name in ORDER]
             data = json.dumps({"object": "list", "data": [{"id": i, "object": "model"} for i in ids]})
@@ -521,7 +568,79 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_bytes(404, "application/json", b'{"error": "not found"}')
 
+    def _review_authorized(self, write):
+        port = self.server.server_port
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        if self.headers.get("Host") not in hosts:
+            self.send_bytes(403, "application/json", b'{"error":"host not allowed"}')
+            return False
+        origin = self.headers.get("Origin")
+        allowed_origins = {f"http://127.0.0.1:{port}", f"http://localhost:{port}"}
+        if (write and origin not in allowed_origins) or (origin is not None and origin not in allowed_origins):
+            self.send_bytes(403, "application/json", b'{"error":"origin not allowed"}')
+            return False
+        supplied = self.headers.get("X-Jev-Review-Token", "")
+        if not review_token or not supplied.isascii() or not secrets.compare_digest(supplied, review_token):
+            self.send_bytes(403, "application/json", b'{"error":"authorization required"}')
+            return False
+        return True
+
     def do_POST(self):
+        if self.path.startswith("/jev-review/api/"):
+            if not self._review_authorized(write=True):
+                return
+            lengths = self.headers.get_all("Content-Length", [])
+            if (lengths not in ([], ["0"]) or "Transfer-Encoding" in self.headers):
+                self.send_bytes(400, "application/json", b'{"error":"unexpected request body"}')
+                return
+            if self.headers.get("X-Jev-Review-Confirm") != "yes":
+                self.send_bytes(400, "application/json", b'{"error":"explicit confirmation required"}')
+                return
+            if self.path == "/jev-review/api/enable":
+                data = review_store.enable()
+                self.send_bytes(200, "application/json", json.dumps(data).encode())
+                return
+            if self.path == "/jev-review/api/disable":
+                data = review_store.disable()
+                self.send_bytes(200, "application/json", json.dumps(data).encode())
+                return
+            if self.path == "/jev-review/api/clear":
+                data = review_store.clear()
+                self.send_bytes(200, "application/json", json.dumps(data).encode())
+                return
+            if self.path.startswith("/jev-review/api/analyze/"):
+                item_id = self.path.removeprefix("/jev-review/api/analyze/")
+                if not review_analysis_lock.acquire(blocking=False):
+                    self.send_bytes(409, "application/json", b'{"error":"analysis in progress"}')
+                    return
+                try:
+                    item = review_store.get(item_id)
+                    if item is None:
+                        self.send_bytes(404, "application/json", b'{"error":"not found"}')
+                        return
+                    text = "\n\n".join(item["messages"])
+                    # A key pasted into the prompt is not consent to send it as text.
+                    if KEY and KEY in text:
+                        self.send_bytes(400, "application/json", b'{"error":"secret in review text"}')
+                        return
+                    try:
+                        result = analyze_text(text, KEY)
+                    except Exception:
+                        self.send_bytes(502, "application/json", b'{"error":"analysis unavailable"}')
+                        return
+                    self.send_bytes(200, "application/json", json.dumps({
+                        "result": result, "model": REVIEW_MODEL,
+                    }).encode())
+                finally:
+                    review_analysis_lock.release()
+                return
+            self.send_bytes(404, "application/json", b'{"error":"not found"}')
+            return
+
+        if self.path.split("?", 1)[0].rstrip("/") in ("/jev-review", "/jev-review/api"):
+            self.send_bytes(404, "application/json", b'{"error":"not found"}')
+            return
+
         # Native clients do not send Origin. Reject third-party browser pages
         # before reading a body or making a billable upstream request.
         origin = self.headers.get("Origin")
@@ -539,6 +658,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_bytes(400, "application/json", b'{"error": "expected a JSON object"}')
             return
+
+        if review_token and self.path.rstrip("/").endswith("/chat/completions"):
+            review_store.capture(body.get("messages"), private_values=(KEY, review_token))
 
         if not (self.path.rstrip("/").endswith("/chat/completions") and body.get("model") == "auto"):
             resp, err = open_upstream(self.path, body)

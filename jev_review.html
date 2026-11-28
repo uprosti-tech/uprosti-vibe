@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Разбор запросов · Jev Router</title>
+  <style>
+    :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #10131a; color: #e8edf7; }
+    body { max-width: 900px; margin: 0 auto; padding: 24px; }
+    section { background: #1a202b; border: 1px solid #333e50; border-radius: 12px; padding: 20px; margin: 16px 0; }
+    button { padding: 9px 14px; margin: 4px; color: inherit; background: #29364a; border: 1px solid #50617a; border-radius: 8px; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: wait; }
+    .warning { color: #ffd58a; }
+    .muted { color: #aab5c7; }
+    .item { border-top: 1px solid #333e50; padding: 12px 0; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; background: #111722; padding: 12px; border-radius: 8px; }
+    [hidden] { display: none !important; }
+  </style>
+  <script>
+    'use strict';
+    let token = '';
+    let selected = null;
+    let busy = false;
+    let session = 0;
+    let requests = new AbortController();
+    const byId = id => document.getElementById(id);
+    async function api(path, options = {}) {
+      const headers = {'X-Jev-Review-Token': token, ...(options.headers || {})};
+      if (options.method === 'POST') headers['X-Jev-Review-Confirm'] = 'yes';
+      const access = session;
+      if (!token) throw new Error('session closed');
+      const response = await fetch('/jev-review/api/' + path, {
+        ...options, cache: 'no-store', redirect: 'error', credentials: 'omit',
+        mode: 'same-origin', signal: requests.signal, headers,
+      });
+      const data = await response.json();
+      if (access !== session) throw new Error('session closed');
+      if (!response.ok) throw new Error(data.error || 'request failed');
+      return data;
+    }
+    function button(label, action) {
+      const element = document.createElement('button');
+      element.type = 'button'; element.textContent = label;
+      element.addEventListener('click', action);
+      return element;
+    }
+    async function refresh() {
+      const state = await api('state');
+      byId('state').textContent = state.enabled
+        ? `Сбор включён; в памяти ${state.count} запросов.`
+        : 'Сбор выключен. Тексты не сохраняются.';
+      byId('enable').disabled = state.enabled;
+      byId('disable').disabled = !state.enabled;
+      const data = await api('items');
+      const list = byId('items'); list.replaceChildren();
+      for (const item of data.items) {
+        const row = document.createElement('div'); row.className = 'item';
+        const title = document.createElement('p'); title.textContent = `${item.time} · ${item.preview}`;
+        row.append(title, button('Выбрать для разбора', () => run(async () => {
+          resetSelection();
+          const detail = await api('items/' + encodeURIComponent(item.id));
+          if (detail.id !== item.id || !Array.isArray(detail.messages)
+              || !detail.messages.length || !detail.messages.every(text => typeof text === 'string')) {
+            throw new Error('invalid selection');
+          }
+          byId('selected-text').textContent = detail.messages.join('\n\n');
+          selected = item.id;
+          byId('selected').hidden = false;
+        }, false)));
+        list.append(row);
+      }
+      if (selected && !data.items.some(item => item.id === selected)) resetSelection();
+      if (!data.items.length) list.textContent = 'Запросов пока нет. Включите сбор и используйте Jev как обычно.';
+    }
+    function resetSelection() {
+      selected = null;
+      byId('selected').hidden = true;
+      byId('selected-text').textContent = '';
+      byId('result').textContent = '';
+    }
+    async function run(action, refreshAfter = true, mayBeBillable = false) {
+      if (busy) return;
+      busy = true;
+      const access = session;
+      byId('controls').disabled = true;
+      byId('status').textContent = 'Выполняется…';
+      try {
+        await action();
+        if (access !== session) return;
+        if (refreshAfter) await refresh();
+        if (access === session) byId('status').textContent = '';
+      } catch (error) {
+        if (access !== session) return;
+        byId('status').textContent = error.message === 'secret in review text'
+          ? 'Разбор заблокирован: в тексте обнаружен ключ Polza.'
+          : mayBeBillable
+            ? 'Результат не получен. Запрос на разбор мог быть принят Polza — проверьте историю перед повтором.'
+            : 'Не удалось выполнить действие. Проверьте соединение с Jev Router.';
+      } finally {
+        if (access === session) {
+          busy = false;
+          byId('controls').disabled = false;
+        }
+      }
+    }
+    window.addEventListener('DOMContentLoaded', () => {
+      byId('unlock').addEventListener('click', async () => {
+        if (busy) return;
+        const access = session;
+        token = byId('review-token').value.trim();
+        byId('review-token').value = '';
+        await run(async () => {
+          try {
+            await refresh();
+            byId('access').hidden = true;
+            byId('controls').hidden = false;
+          } catch {
+            if (access !== session) return;
+            token = '';
+            byId('status').textContent = 'Нет доступа. Проверьте код и переменную JEV_REVIEW_TOKEN у запущенного роутера.';
+            return;
+          }
+        }, false);
+        if (access === session && !token) byId('status').textContent = 'Нет доступа. Проверьте код и переменную JEV_REVIEW_TOKEN у запущенного роутера.';
+      });
+      byId('refresh').addEventListener('click', () => run(refresh, false));
+      byId('enable').addEventListener('click', () => run(async () => {
+        if (!confirm('Включить временный сбор текста последних пользовательских сообщений в памяти этого компьютера? Ответы и инструменты не собираются.')) return;
+        await api('enable', {method: 'POST'});
+      }));
+      byId('disable').addEventListener('click', () => run(async () => {
+        resetSelection(); byId('items').replaceChildren();
+        await api('disable', {method: 'POST'});
+      }));
+      byId('clear').addEventListener('click', () => run(async () => {
+        resetSelection(); byId('items').replaceChildren();
+        await api('clear', {method: 'POST'});
+      }));
+      byId('analyze').addEventListener('click', () => run(async () => {
+        const itemId = selected;
+        const access = session;
+        if (!itemId) return;
+        if (!confirm('Выбранный текст уйдёт в Polza.ai модели Google Gemini 2.5 Flash Lite. Будет выполнена одна платная генерация (если действуют тарифы/баланс). Повторный разбор оплачивается отдельно. Продолжить?')) return;
+        if (access !== session || itemId !== selected) return;
+        byId('result').textContent = '';
+        const data = await api('analyze/' + encodeURIComponent(itemId), {method: 'POST'});
+        if (selected === itemId) byId('result').textContent = `Гипотеза · ${data.model}\n\n${data.result}`;
+      }, false, true));
+      window.addEventListener('pagehide', () => {
+        session++;
+        requests.abort();
+        requests = new AbortController();
+        token = '';
+        busy = false;
+        byId('controls').disabled = false;
+        byId('status').textContent = '';
+        byId('state').textContent = 'Загружаем…';
+        byId('review-token').value = '';
+        resetSelection();
+        byId('items').replaceChildren();
+        byId('access').hidden = false;
+        byId('controls').hidden = true;
+      });
+    });
+  </script>
+</head>
+<body>
+  <h1>Разбор запросов</h1>
+  <p class="warning">Локальный эксперимент: эта страница доступна только на компьютере с Jev Router. Не открывайте порт роутера в интернет.</p>
+  <section id="access">
+    <label>Локальный код доступа <input id="review-token" type="password" autocomplete="off" spellcheck="false"></label>
+    <button id="unlock" type="button">Открыть разбор</button>
+    <p class="muted">Используйте код JEV_REVIEW_TOKEN запущенного роутера, не ключ Polza.</p>
+  </section>
+  <fieldset id="controls" hidden>
+  <section>
+    <h2>Сбор</h2>
+    <p id="state" aria-live="polite">Загружаем…</p>
+    <p class="muted">При включении в оперативной памяти сохраняются последние два текстовых сообщения пользователя из каждого запроса, максимум 20 записей на 30 минут. Ответы модели, системные сообщения, инструменты и изображения не сохраняются. Выключение или перезапуск роутера очищает данные.</p>
+    <button id="enable" type="button">Включить сбор</button>
+    <button id="disable" type="button">Выключить и очистить</button>
+    <button id="clear" type="button">Очистить список</button>
+  </section>
+  <section><h2>Последние запросы</h2><button id="refresh" type="button">Обновить список</button><div id="items"></div></section>
+  <section id="selected" hidden>
+    <h2>Выбранный текст</h2>
+    <p class="warning">Проверьте содержимое: не отправляйте пароли, ключи, персональные данные или конфиденциальные документы.</p>
+    <pre id="selected-text"></pre>
+    <button id="analyze" type="button">Разобрать — отправить в Polza</button>
+    <h3>Результат</h3><pre id="result" aria-live="polite"></pre>
+  </section>
+  </fieldset>
+  <p id="status" role="status" aria-live="polite"></p>
+</body>
+</html>

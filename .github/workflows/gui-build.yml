@@ -31,7 +31,7 @@ jobs:
       - name: Install PyInstaller
         run: python -m pip install 'pyinstaller>=6.15,<7'
       - name: Build onedir GUI
-        run: python -m PyInstaller --noconfirm --onedir --windowed --name JevRouter --distpath dist/gui jev_gui.py
+        run: python -m PyInstaller --noconfirm --onedir --windowed --name JevRouter --distpath dist/gui --add-data 'jev_review.html:.' jev_gui.py
       - name: Verify frozen worker help without starting router
         run: python -c "import subprocess; p = subprocess.run([r'dist/gui/JevRouter/JevRouter.exe', '--router-worker', '--help'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30); print(p.stdout.decode('utf-8', errors='replace')); assert p.returncode == 0 and b'--disable' in p.stdout"
       - name: Package application directory
@@ -74,7 +74,7 @@ jobs:
       - name: Install PyInstaller
         run: python -m pip install 'pyinstaller>=6.15,<7'
       - name: Build app bundle
-        run: python -m PyInstaller --noconfirm --onedir --windowed --name JevRouter --osx-bundle-identifier ai.jev.router --distpath dist/gui jev_gui.py
+        run: python -m PyInstaller --noconfirm --onedir --windowed --name JevRouter --osx-bundle-identifier ai.jev.router --distpath dist/gui --add-data 'jev_review.html:.' jev_gui.py
       - name: Verify frozen worker help without starting router
         run: python -c "import subprocess; p = subprocess.run(['dist/gui/JevRouter.app/Contents/MacOS/JevRouter', '--router-worker', '--help'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30); print(p.stdout.decode('utf-8', errors='replace')); assert p.returncode == 0 and b'--disable' in p.stdout"
       - name: Package app bundle with symlinks

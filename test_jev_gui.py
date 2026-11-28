@@ -34,6 +34,10 @@ class GuiTests(unittest.TestCase):
         obj.setup_status = Var('')
         obj.auto_setup = Var(True)
         obj.make_default = Var(False)
+        obj.review_enabled = Var(False)
+        obj.review_token = Var('')
+        obj.review_address = Var('')
+        obj._review_token = ''
         obj.update_controls = MagicMock()
         return obj
 
@@ -73,6 +77,114 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(obj.state, 'starting')
         thread.return_value.start.assert_called_once()
         configure.assert_not_called()
+
+    def test_review_requires_opt_in_even_with_inherited_token(self):
+        obj = self.launcher()
+        process = MagicMock(stdout=io.StringIO(''))
+        with patch.dict(os.environ, {'JEV_REVIEW_TOKEN': 'inherited-secret', 'OTHER': 'preserved'}, clear=True), \
+                patch.object(gui.subprocess, 'Popen', return_value=process) as popen, \
+                patch.object(gui, 'Thread'), patch.object(gui.secrets, 'token_urlsafe') as generate:
+            obj.start()
+            self.assertEqual(os.environ['JEV_REVIEW_TOKEN'], 'inherited-secret')
+        env = popen.call_args.kwargs['env']
+        self.assertNotIn('JEV_REVIEW_TOKEN', env)
+        self.assertEqual(env['OTHER'], 'preserved')
+        self.assertEqual(obj.review_token.get(), '')
+        generate.assert_not_called()
+
+    def test_review_token_is_fresh_private_and_shown_only_on_ready(self):
+        obj = self.launcher()
+        obj.review_enabled.set(True)
+        obj.auto_setup.set(False)
+        obj.closing = False
+        obj.root = MagicMock()
+        tokens = ['a' * 43, 'b' * 43]
+        processes = [MagicMock(stdout=io.StringIO('')), MagicMock(stdout=io.StringIO(''))]
+        with patch.dict(os.environ, {'JEV_REVIEW_TOKEN': 'old', 'OTHER': 'preserved'}, clear=True), \
+                patch.object(gui.secrets, 'token_urlsafe', side_effect=tokens) as generate, \
+                patch.object(gui.subprocess, 'Popen', side_effect=processes) as popen, \
+                patch.object(gui, 'Thread'):
+            obj.start()
+            args, kwargs = popen.call_args
+            self.assertEqual(kwargs['env']['JEV_REVIEW_TOKEN'], tokens[0])
+            self.assertEqual(kwargs['env']['OTHER'], 'preserved')
+            self.assertEqual(os.environ['JEV_REVIEW_TOKEN'], 'old')
+            self.assertNotIn(tokens[0], str(args))
+            self.assertEqual(obj.review_token.get(), '')
+            processes[0].poll.return_value = None
+            obj.events.put('ready')
+            obj.tick()
+            self.assertEqual(obj.review_token.get(), tokens[0])
+            self.assertEqual(obj.review_address.get(), 'Локальная страница: http://127.0.0.1:8787/jev-review')
+            obj.stop()
+            self.assertEqual(obj.review_token.get(), '')
+            self.assertEqual(obj._review_token, '')
+            self.assertEqual(obj.review_address.get(), '')
+            self.assertFalse(obj.review_enabled.get())
+            processes[0].poll.return_value = 0
+            obj.tick()
+            obj.review_enabled.set(True)
+            obj.start()
+            self.assertEqual(popen.call_args.kwargs['env']['JEV_REVIEW_TOKEN'], tokens[1])
+            self.assertNotEqual(tokens[0], tokens[1])
+            self.assertEqual(generate.call_args_list, [unittest.mock.call(32), unittest.mock.call(32)])
+
+    def test_review_token_cleared_on_exit_and_failed_start(self):
+        obj = self.launcher()
+        obj.review_enabled.set(True)
+        obj.closing = False
+        obj.root = MagicMock()
+        process = MagicMock(stdout=io.StringIO(''))
+        with patch.object(gui.subprocess, 'Popen', return_value=process), patch.object(gui, 'Thread'):
+            obj.start()
+        process.poll.return_value = 1
+        obj.tick()
+        self.assertEqual(obj.state, 'idle')
+        self.assertEqual(obj._review_token, '')
+        self.assertEqual(obj.review_token.get(), '')
+        with patch.object(gui.subprocess, 'Popen', side_effect=OSError):
+            obj.start()
+        self.assertEqual(obj._review_token, '')
+        self.assertEqual(obj.review_address.get(), '')
+
+    def test_review_enabled_with_frozen_worker_inherits_environment(self):
+        obj = self.launcher()
+        obj.review_enabled.set(True)
+        process = MagicMock(stdout=io.StringIO(''))
+        with patch.dict(os.environ, {'JEV_REVIEW_TOKEN': 'old', 'OTHER': 'preserved'}, clear=True), \
+                patch.object(sys, 'frozen', True, create=True), \
+                patch.object(gui.secrets, 'token_urlsafe', return_value='t' * 43), \
+                patch.object(gui.subprocess, 'Popen', return_value=process) as popen, \
+                patch.object(gui, 'Thread'):
+            obj.start()
+        args, kwargs = popen.call_args
+        self.assertEqual(args[0][1], gui.WORKER_FLAG)
+        self.assertEqual(kwargs['env']['PYINSTALLER_RESET_ENVIRONMENT'], '1')
+        self.assertEqual(kwargs['env']['JEV_REVIEW_TOKEN'], 't' * 43)
+        self.assertEqual(kwargs['env']['OTHER'], 'preserved')
+        self.assertNotIn('t' * 43, str(args))
+
+    def test_review_token_cleared_when_startup_times_out(self):
+        obj = self.launcher()
+        obj.review_enabled.set(True)
+        obj.closing = False
+        obj.root = MagicMock()
+        process = MagicMock(stdout=io.StringIO(''))
+        process.poll.return_value = None
+        with patch.object(gui.subprocess, 'Popen', return_value=process), patch.object(gui, 'Thread'):
+            obj.start()
+        obj.deadline = 0
+        obj.tick()
+        self.assertEqual(obj.state, 'stopping')
+        self.assertEqual(obj._review_token, '')
+        self.assertEqual(obj.review_token.get(), '')
+        process.terminate.assert_called_once_with()
+
+    def test_review_token_generation_has_sufficient_entropy_and_ascii(self):
+        token = gui.secrets.token_urlsafe(32)
+        self.assertGreaterEqual(len(token), 32)
+        self.assertTrue(token.isascii())
+        self.assertNotEqual(token, gui.secrets.token_urlsafe(32))
 
     def test_missing_key_and_empty_selection_do_not_spawn(self):
         obj = self.launcher()

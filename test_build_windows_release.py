@@ -22,6 +22,8 @@ class BuildWindowsReleaseTests(unittest.TestCase):
         (self.root / "setup_opencode_jev.bat").write_bytes(b"@echo off\n")
         (self.root / "setup_opencode_jev.py").write_bytes(b"# Setup\n")
         (self.root / "jev_router.py").write_bytes(b"# Router\n")
+        (self.root / "jev_review.py").write_bytes(b"# Review\n")
+        (self.root / "jev_review.html").write_bytes(b"<!doctype html>\n")
         (self.root / release.README_SOURCE).write_bytes(
             '# Настройка\n\n**Запусти** `py -3` & [сайт](https://example.test).\n'
             '```bat\n\techo <example> **\n```\n'.encode()
@@ -42,7 +44,8 @@ class BuildWindowsReleaseTests(unittest.TestCase):
         with ZipFile(self.output) as archive:
             self.assertEqual(archive.namelist(), [
                 "start_jev_no_anthropic.bat", "setup_opencode_jev.bat",
-                "setup_opencode_jev.py", "jev_router.py", "README.md", "README.txt", "README.docx",
+                "setup_opencode_jev.py", "jev_router.py", "jev_review.py", "jev_review.html",
+                "README.md", "README.txt", "README.docx",
             ])
             self.assertEqual(archive.read("start_jev_no_anthropic.bat"),
                              b'@echo off\r\nset "POLZA_API_KEY=sk-polza-PASTE-YOUR-KEY-HERE"\r\n'
