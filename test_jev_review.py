@@ -27,7 +27,7 @@ class ReviewStoreTests(unittest.TestCase):
             callback(*factory.call_args.kwargs["args"])
             self.assertEqual(self.store._items, {})
 
-    def test_disabled_by_default_and_captures_only_text_user_messages(self):
+    def test_disabled_by_default_and_captures_role_aware_text_context(self):
         messages = [
             {"role": "system", "content": "SECRET_SYSTEM"},
             {"role": "user", "content": "first"},
@@ -45,7 +45,17 @@ class ReviewStoreTests(unittest.TestCase):
         item = self.store.items()[0]
         detail = self.store.get(item["id"])
         self.assertEqual(detail["messages"], ["first", "second"])
-        self.assertNotIn("SECRET", json.dumps(detail))
+        self.assertEqual(detail["context"], [
+            {"role": "system", "content": "SECRET_SYSTEM"},
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": "SECRET_ANSWER"},
+            {"role": "tool", "content": "SECRET_TOOL"},
+            {"role": "user", "content": "second"},
+        ])
+        self.assertNotIn("SECRET_IMAGE", json.dumps(detail))
+        self.assertFalse(detail["context_truncated"])
+        detail["context"][0]["content"] = "changed"
+        self.assertEqual(self.store.get(item["id"])["context"][0]["content"], "SECRET_SYSTEM")
 
     def test_retention_is_bounded_and_expiring_and_disable_clears(self):
         self.store.enable()
@@ -66,14 +76,70 @@ class ReviewStoreTests(unittest.TestCase):
             {"role": "user", "content": "key sk-test"},
             {"role": "user", "content": [{"type": "text", "text": "token access-token"}]},
         ], private_values=("sk-test", "access-token"))
-        messages = self.store.get(self.store.items()[0]["id"])["messages"]
-        self.assertEqual(messages, ["key [скрыто]", "token [скрыто]"])
+        detail = self.store.get(self.store.items()[0]["id"])
+        self.assertEqual(detail["messages"], ["key [скрыто]", "token [скрыто]"])
+        self.assertNotIn("sk-test", jev_review.format_review(detail))
+        self.assertNotIn("access-token", jev_review.format_review(detail))
 
     def test_caps_message_size(self):
         self.store.enable()
         self.store.capture([{"role": "user", "content": "x" * (jev_review.MAX_MESSAGE_CHARS + 5)}])
         detail = self.store.get(self.store.items()[0]["id"])
         self.assertEqual(len(detail["messages"][0]), jev_review.MAX_MESSAGE_CHARS)
+
+    def test_context_limits_preserve_recent_history_and_mark_truncation(self):
+        self.store.enable()
+        self.store.capture([
+            {"role": "system", "content": "old context"},
+            {"role": "developer", "content": "x" * jev_review.MAX_CONTEXT_CHARS},
+            {"role": "user", "content": "latest"},
+        ])
+        detail = self.store.get(self.store.items()[0]["id"])
+        self.assertTrue(detail["context_truncated"])
+        self.assertEqual(detail["context"][-1], {"role": "user", "content": "latest"})
+        self.assertEqual(sum(len(m["content"]) for m in detail["context"]),
+                         jev_review.MAX_CONTEXT_CHARS)
+        self.assertLessEqual(len(jev_review.format_review(detail)), jev_review.MAX_REVIEW_CHARS)
+
+    def test_context_message_count_and_non_text_metadata_are_bounded(self):
+        self.store.enable()
+        self.store.capture([
+            {"role": "assistant", "content": "answer", "reasoning": "HIDDEN",
+             "tool_calls": [{"function": {"arguments": "HIDDEN"}}]},
+        ] * jev_review.MAX_CONTEXT_MESSAGES + [
+            {"role": "user", "content": "latest"},
+        ])
+        detail = self.store.get(self.store.items()[0]["id"])
+        self.assertEqual(len(detail["context"]), jev_review.MAX_CONTEXT_MESSAGES)
+        self.assertTrue(detail["context_truncated"])
+        self.assertNotIn("HIDDEN", jev_review.format_review(detail))
+
+    def test_reasoning_tagged_text_is_never_captured(self):
+        self.store.enable()
+        for role in ("assistant", "user"):
+            self.store.capture([
+                {"role": "user", "content": "prompt"},
+                {"role": role, "content": [
+                    {"type": "text", "text": "safe"},
+                    {"type": "text", "text": "HIDDEN", "id": "rs_test"},
+                    {"type": "input_text", "text": "HIDDEN", "encrypted_content": "opaque"},
+                    {"type": "text", "text": "HIDDEN", "reasoning_opaque": "opaque"},
+                    {"type": "reasoning", "text": "HIDDEN"},
+                ]},
+            ])
+            detail = self.store.get(self.store.items()[0]["id"])
+            self.assertNotIn("HIDDEN", jev_review.format_review(detail))
+            self.assertEqual(detail["context"][-1]["content"], "safe")
+
+    def test_secrets_are_redacted_across_context_roles(self):
+        self.store.enable()
+        self.store.capture([
+            {"role": role, "content": [{"type": "text", "text": "key private"}]}
+            for role in ("system", "developer", "assistant", "tool", "user")
+        ], private_values=("private",))
+        detail = self.store.get(self.store.items()[0]["id"])
+        self.assertNotIn("private", jev_review.format_review(detail))
+        self.assertEqual(len(detail["context"]), 5)
 
 
 class AnalyzerTests(unittest.TestCase):
@@ -91,6 +157,8 @@ class AnalyzerTests(unittest.TestCase):
         payload = json.loads(request.data)
         self.assertEqual(payload["model"], jev_review.REVIEW_MODEL)
         self.assertFalse(payload["stream"])
+        self.assertEqual(payload["reasoning_effort"], "none")
+        self.assertNotIn("temperature", payload)
         self.assertIn("my prompt", payload["messages"][1]["content"])
         self.assertIn("недоверенные данные", payload["messages"][0]["content"])
         self.assertEqual(request.full_url, "https://polza.ai/api/v1/chat/completions")
@@ -198,8 +266,10 @@ class ReviewHandlerTests(unittest.TestCase):
             handler = self.handler("POST", "/jev-review/api/analyze/" + item_id, headers)
             handler.do_POST()
         self.assertEqual(self.response(handler)[0], 200)
-        sent = first + "\n\n" + second
-        self.assertEqual(len(sent), jev_review.MAX_REVIEW_CHARS)
+        sent = jev_review.format_review(jev_router.review_store.get(item_id))
+        self.assertEqual(json.loads(sent)["context"], [
+            {"role": "user", "content": first}, {"role": "user", "content": second},
+        ])
         analyze.assert_called_once_with(sent, jev_router.KEY)
         self.assertEqual(json.loads(self.response(handler)[1])["result"], "suggestion")
 

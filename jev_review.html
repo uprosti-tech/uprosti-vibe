@@ -65,7 +65,14 @@
               || !detail.messages.length || !detail.messages.every(text => typeof text === 'string')) {
             throw new Error('invalid selection');
           }
-          byId('selected-text').textContent = detail.messages.join('\n\n');
+          if (!Array.isArray(detail.context) || !detail.context.every(message =>
+              message && typeof message.content === 'string' &&
+              ['system', 'developer', 'user', 'assistant', 'tool', 'function'].includes(message.role))
+              || typeof detail.context_truncated !== 'boolean') throw new Error('invalid context');
+          byId('selected-text').textContent = JSON.stringify({
+            user_messages: detail.messages, context: detail.context,
+            context_truncated: detail.context_truncated,
+          }, null, 2);
           selected = item.id;
           byId('selected').hidden = false;
         }, false)));
@@ -127,7 +134,7 @@
       });
       byId('refresh').addEventListener('click', () => run(refresh, false));
       byId('enable').addEventListener('click', () => run(async () => {
-        if (!confirm('Включить временный сбор текста последних пользовательских сообщений в памяти этого компьютера? Ответы и инструменты не собираются.')) return;
+        if (!confirm('Включить временный сбор текстовой истории исходных запросов, включая system/developer, ответы ассистента и результаты инструментов? История может содержать конфиденциальные данные. Медиа и вызовы инструментов не собираются.')) return;
         await api('enable', {method: 'POST'});
       }));
       byId('disable').addEventListener('click', () => run(async () => {
@@ -142,7 +149,7 @@
         const itemId = selected;
         const access = session;
         if (!itemId) return;
-        if (!confirm('Выбранный текст уйдёт в Polza.ai модели Google Gemini 2.5 Flash Lite. Будет выполнена одна платная генерация (если действуют тарифы/баланс). Повторный разбор оплачивается отдельно. Продолжить?')) return;
+        if (!confirm('Выбранные запросы и показанная текстовая история (включая системные инструкции и результаты инструментов) уйдут в Polza.ai модели GPT-6 Luna Pro (openai/gpt-6-luna-pro). Будет выполнена одна платная генерация (если действуют тарифы/баланс). Повторный разбор оплачивается отдельно. Продолжить?')) return;
         if (access !== session || itemId !== selected) return;
         byId('result').textContent = '';
         const data = await api('analyze/' + encodeURIComponent(itemId), {method: 'POST'});
@@ -178,7 +185,7 @@
   <section>
     <h2>Сбор</h2>
     <p id="state" aria-live="polite">Загружаем…</p>
-    <p class="muted">При включении в оперативной памяти сохраняются последние два текстовых сообщения пользователя из каждого запроса, максимум 20 записей на 30 минут. Ответы модели, системные сообщения, инструменты и изображения не сохраняются. Выключение или перезапуск роутера очищает данные.</p>
+    <p class="muted">При включении в оперативной памяти сохраняются последние два пользовательских текста для разбора (до 8000 символов каждый) и текстовая история исходного запроса с ролями: system/developer, user, assistant и результаты инструментов. История ограничена 120 000 символов и 200 сообщениями; при превышении сохраняется конец и отмечается обрезка. Максимум 20 записей на 30 минут. Изображения, другие медиа, reasoning и вызовы инструментов не сохраняются. Выключение или перезапуск роутера очищает данные.</p>
     <button id="enable" type="button">Включить сбор</button>
     <button id="disable" type="button">Выключить и очистить</button>
     <button id="clear" type="button">Очистить список</button>

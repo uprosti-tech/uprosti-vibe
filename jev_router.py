@@ -27,7 +27,7 @@ import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from jev_review import REVIEW_MODEL, ReviewStore, analyze_text
+from jev_review import REVIEW_MODEL, ReviewStore, analyze_text, format_review
 
 POLZA = os.environ.get("POLZA_BASE", "https://polza.ai/api")
 KEY = os.environ.get("POLZA_API_KEY", "").strip()
@@ -618,7 +618,7 @@ class Handler(BaseHTTPRequestHandler):
                     if item is None:
                         self.send_bytes(404, "application/json", b'{"error":"not found"}')
                         return
-                    text = "\n\n".join(item["messages"])
+                    text = format_review(item)
                     # A key pasted into the prompt is not consent to send it as text.
                     if KEY and KEY in text:
                         self.send_bytes(400, "application/json", b'{"error":"secret in review text"}')

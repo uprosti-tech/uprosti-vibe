@@ -56,7 +56,11 @@ function setup() {
 function itemsRoute(url) {
   if (url.endsWith('/state')) return {enabled: true, count: 1};
   if (url.endsWith('/items')) return {items: [{id: 'a', time: 'now', preview: '<img onerror=attack()>'}]};
-  if (url.endsWith('/items/a')) return {id: 'a', messages: ['<script>untrusted</script>']};
+  if (url.endsWith('/items/a')) return {
+    id: 'a', messages: ['<script>untrusted</script>'],
+    context: [{role: 'system', content: 'context <script>'},
+      {role: 'user', content: '<script>untrusted</script>'}], context_truncated: true,
+  };
   if (url.endsWith('/analyze/a')) return {model: 'mock', result: '<img onerror=attack()>'};
   throw new Error('Unexpected path: ' + url);
 }
@@ -71,7 +75,11 @@ async function selectedUi() {
 
 test('selection uses textContent and does not immediately refresh away the detail', async () => {
   const ui = await selectedUi();
-  assert.equal(ui.el('selected-text').textContent, '<script>untrusted</script>');
+  const preview = JSON.parse(ui.el('selected-text').textContent);
+  assert.deepEqual(preview.user_messages, ['<script>untrusted</script>']);
+  assert.equal(preview.context[0].content, 'context <script>');
+  assert.equal(preview.context[0].role, 'system');
+  assert.equal(preview.context_truncated, true);
   assert.equal(ui.el('selected').hidden, false);
   assert.equal(ui.calls.length, 3);
   assert.equal(ui.calls[2].options.redirect, 'error');
