@@ -77,6 +77,7 @@ test('selection uses textContent and does not immediately refresh away the detai
   assert.equal(ui.calls[2].options.redirect, 'error');
   assert.equal(ui.calls[2].options.credentials, 'omit');
   assert.equal(ui.calls[2].options.mode, 'same-origin');
+  assert.equal(ui.calls[2].options.referrerPolicy, 'same-origin');
 });
 
 test('mismatched detail ID fails closed with no paid request', async () => {
@@ -87,6 +88,18 @@ test('mismatched detail ID fails closed with no paid request', async () => {
   await ui.el('analyze').click();
   assert.equal(ui.el('selected').hidden, true);
   assert.equal(ui.calls.filter(call => call.options.method === 'POST').length, 0);
+});
+
+test('local actions preserve a verifiable Origin under WebKit', async () => {
+  const ui = setup();
+  ui.route(url => url.endsWith('/state') ? {enabled: false, count: 0} : {items: []});
+  await ui.unlock();
+  await ui.el('enable').click();
+  const request = ui.calls.find(call => call.options.method === 'POST');
+  assert.equal(request.url, '/jev-review/api/enable');
+  assert.equal(request.options.mode, 'same-origin');
+  assert.equal(request.options.referrerPolicy, 'same-origin');
+  assert.equal(request.options.headers['X-Jev-Review-Confirm'], 'yes');
 });
 
 test('cancelled paid consent causes no POST', async () => {

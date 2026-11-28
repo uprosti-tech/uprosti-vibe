@@ -29,9 +29,11 @@
       if (options.method === 'POST') headers['X-Jev-Review-Confirm'] = 'yes';
       const access = session;
       if (!token) throw new Error('session closed');
+      // WebKit sends Origin: null for POST with the page's no-referrer policy.
+      // Restrict referrers to this origin so the server can verify POST origins.
       const response = await fetch('/jev-review/api/' + path, {
         ...options, cache: 'no-store', redirect: 'error', credentials: 'omit',
-        mode: 'same-origin', signal: requests.signal, headers,
+        mode: 'same-origin', referrerPolicy: 'same-origin', signal: requests.signal, headers,
       });
       const data = await response.json();
       if (access !== session) throw new Error('session closed');

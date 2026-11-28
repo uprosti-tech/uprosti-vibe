@@ -31,7 +31,7 @@ class UpdateTests(unittest.TestCase):
             return updates.check_for_updates(system=system, machine=machine)
 
     def test_version_comparison_and_no_downgrade(self):
-        for tag, expected in [("v0.3.1", "up_to_date"), ("v0.3.0", "up_to_date"), ("v0.2.99", "up_to_date"),
+        for tag, expected in [("v0.3.2", "up_to_date"), ("v0.3.1", "up_to_date"), ("v0.3.0", "up_to_date"), ("v0.2.99", "up_to_date"),
                               ("v0.10.0", "update_no_package"), ("v1.0.0", "update_no_package")]:
             with self.subTest(tag=tag):
                 result = self.check(release(tag))

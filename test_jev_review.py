@@ -158,6 +158,8 @@ class ReviewHandlerTests(unittest.TestCase):
             {"Host": "attacker.example", "Origin": "http://127.0.0.1:8787",
              "X-Jev-Review-Token": "test-token"},
             {"Origin": "http://attacker.example", "X-Jev-Review-Token": "test-token"},
+            {"Origin": "null", "X-Jev-Review-Token": "test-token",
+             "X-Jev-Review-Confirm": "yes"},
         ):
             handler = self.handler("POST", "/jev-review/api/enable", headers)
             handler.do_POST()

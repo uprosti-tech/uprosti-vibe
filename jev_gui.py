@@ -267,6 +267,9 @@ class Launcher:
                 "его нужно отдельно подтвердить на локальной странице. Анализ отправляет выбранный текст в Polza и может быть платным. "
                 "Не передавайте код другим и используйте только доверенный компьютер.", color=muted).pack(anchor="w", pady=(4, 8))
         wrapped(panel, textvariable=self.review_address, color=muted).pack(anchor="w")
+        self.review_button = ttk.Button(panel, text="Открыть Jev Review", command=self.open_review,
+                                        style="Secondary.TButton")
+        self.review_button.pack(anchor="w", pady=(4, 0))
         label(panel, "Код доступа (можно выделить и скопировать):", color=muted).pack(anchor="w", pady=(6, 2))
         self.review_entry = ttk.Entry(panel, textvariable=self.review_token, state="readonly")
         self.review_entry.pack(fill="x", ipady=4)
@@ -356,6 +359,10 @@ class Launcher:
         self.start_button.configure(state="normal" if idle and enabled else "disabled")
         self.stop_button.configure(state="normal" if self.state in {"starting", "running"} else "disabled")
         self.setup_button.configure(state="normal" if self.state in {"idle", "running"} else "disabled")
+        review_ready = (not self.closing and self.state == "running" and self.process is not None
+                        and self.review_enabled.get() and bool(self.review_token.get())
+                        and bool(self.review_address.get()))
+        self.review_button.configure(state="normal" if review_ready else "disabled")
         if idle and not enabled:
             self.status.set("Выберите хотя бы один уровень.")
         elif idle and self.status.get() == "Выберите хотя бы один уровень.":
@@ -421,6 +428,20 @@ class Launcher:
         self.setup_status.set("")
         self.status.set("Роутер запускается…")
         self.update_controls()
+
+    def open_review(self):
+        # Never open on startup or after stop/exit; the access code stays separate.
+        if (self.closing or self.state != "running" or self.process is None
+                or not self.review_enabled.get() or not self.review_token.get()
+                or not self.review_address.get() or self.process.poll() is not None):
+            return
+        url = f"{self.address}/jev-review"
+        try:
+            opened = webbrowser.open(url)
+        except webbrowser.Error:
+            opened = False
+        if not opened:
+            self.status.set("Не удалось открыть браузер. Используйте адрес локальной страницы выше.")
 
     def clear_review_access(self):
         self.review_enabled.set(False)

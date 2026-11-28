@@ -165,6 +165,53 @@ class GuiTests(unittest.TestCase):
             self.assertNotEqual(tokens[0], tokens[1])
             self.assertEqual(generate.call_args_list, [unittest.mock.call(32), unittest.mock.call(32)])
 
+    def test_open_review_only_on_explicit_action_while_ready(self):
+        obj = self.launcher()
+        obj.review_enabled.set(True)
+        obj.auto_setup.set(False)
+        obj.closing = False
+        obj.root = MagicMock()
+        process = MagicMock(stdout=io.StringIO(''))
+        process.poll.return_value = None
+        with patch.object(gui.subprocess, 'Popen', return_value=process), \
+                patch.object(gui, 'Thread'), patch.object(gui.webbrowser, 'open', return_value=True) as web_open:
+            obj.start()
+            obj.open_review()
+            web_open.assert_not_called()
+            obj.events.put('ready')
+            obj.tick()
+            web_open.assert_not_called()
+            obj.open_review()
+            web_open.assert_called_once_with('http://127.0.0.1:8787/jev-review')
+            web_open.reset_mock()
+            process.poll.return_value = 0
+            obj.open_review()
+            web_open.assert_not_called()
+            process.poll.return_value = None
+            obj.stop()
+            obj.open_review()
+            web_open.assert_not_called()
+
+    def test_open_review_requires_enabled_access_and_reports_browser_failure(self):
+        obj = self.launcher()
+        obj.state = 'running'
+        obj.closing = False
+        obj.process = MagicMock()
+        obj.process.poll.return_value = None
+        obj.address = 'http://127.0.0.1:8787'
+        obj.review_address.set('Локальная страница: http://127.0.0.1:8787/jev-review')
+        obj.review_token.set('secret')
+        with patch.object(gui.webbrowser, 'open', return_value=False) as web_open:
+            obj.open_review()
+            web_open.assert_not_called()
+            obj.review_enabled.set(True)
+            obj.open_review()
+            web_open.assert_called_once_with('http://127.0.0.1:8787/jev-review')
+            self.assertIn('Не удалось открыть браузер', obj.status.get())
+            obj.closing = True
+            obj.open_review()
+            self.assertEqual(web_open.call_count, 1)
+
     def test_review_token_cleared_on_exit_and_failed_start(self):
         obj = self.launcher()
         obj.review_enabled.set(True)
