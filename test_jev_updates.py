@@ -31,7 +31,7 @@ class UpdateTests(unittest.TestCase):
             return updates.check_for_updates(system=system, machine=machine)
 
     def test_version_comparison_and_no_downgrade(self):
-        for tag, expected in [("v0.3.0", "up_to_date"), ("v0.2.99", "up_to_date"),
+        for tag, expected in [("v0.3.1", "up_to_date"), ("v0.3.0", "up_to_date"), ("v0.2.99", "up_to_date"),
                               ("v0.10.0", "update_no_package"), ("v1.0.0", "update_no_package")]:
             with self.subTest(tag=tag):
                 result = self.check(release(tag))
@@ -102,7 +102,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_unsafe_asset_url_and_duplicate_asset(self):
         name = updates.asset_name_for_platform("Darwin", "arm64")
-        for url in ["https://evil.example/file.zip", f"{updates.RELEASE_BASE}/download/v0.3.0/{name}",
+        for url in ["https://evil.example/file.zip", f"{updates.RELEASE_BASE}/download/v0.3.1/{name}",
                     f"{updates.RELEASE_BASE}/download/v0.4.0/{name}?x=1", None]:
             with self.subTest(url=url):
                 bad = asset(name)

@@ -40,6 +40,43 @@ class GuiTests(unittest.TestCase):
         obj.update_controls = MagicMock()
         return obj
 
+    def test_paste_key_is_explicit_and_replaces_selection(self):
+        obj = self.launcher()
+        obj.state = 'idle'
+        obj.root = MagicMock()
+        obj.root.clipboard_get.return_value = 'fake-clipboard-value'
+        obj.key_entry = MagicMock()
+        obj.key_entry.instate.return_value = False
+        obj.key_entry.selection_present.return_value = True
+        obj.paste_key()
+        obj.root.clipboard_get.assert_called_once_with()
+        obj.key_entry.delete.assert_called_once_with('sel.first', 'sel.last')
+        obj.key_entry.insert.assert_called_once_with('insert', 'fake-clipboard-value')
+        obj.state = 'running'
+        obj.root.clipboard_get.reset_mock()
+        obj.paste_key()
+        obj.root.clipboard_get.assert_not_called()
+
+    def test_paste_key_handles_clipboard_failure(self):
+        obj = self.launcher()
+        obj.state = 'idle'
+        obj.root = MagicMock()
+        obj.root.clipboard_get.side_effect = gui.tk.TclError('unavailable')
+        obj.key_entry = MagicMock()
+        obj.key_entry.instate.return_value = False
+        obj.paste_key()
+        obj.key_entry.insert.assert_not_called()
+        self.assertIn('буфер', obj.status.get())
+
+    def test_macos_shortcut_respects_keyboard_layout(self):
+        obj = self.launcher()
+        obj.paste_key = MagicMock()
+        for keysym, char in [('v', 'v'), ('Cyrillic_em', 'м'), ('Cyrillic_EM', 'М')]:
+            self.assertEqual(obj.paste_key_shortcut(MagicMock(keysym=keysym, char=char)), 'break')
+        self.assertEqual(obj.paste_key.call_count, 3)
+        self.assertIsNone(obj.paste_key_shortcut(MagicMock(keysym='c', char='c')))
+        self.assertEqual(obj.paste_key.call_count, 3)
+
     def test_preferences_save_only_tier_names(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / 'gui.json'

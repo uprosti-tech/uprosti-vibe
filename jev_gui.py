@@ -216,9 +216,16 @@ class Launcher:
         separator()
         label(panel, "01  /  ПОДКЛЮЧЕНИЕ", font=("TkDefaultFont", 10, "bold"), color=muted).pack(anchor="w")
         label(panel, "Ключ Polza", font=("TkDefaultFont", 11, "bold")).pack(anchor="w", pady=(12, 4))
-        key_entry = ttk.Entry(panel, textvariable=self.key, show="*")
-        key_entry.pack(fill="x", ipady=4)
-        self.inputs.append(key_entry)
+        key_row = tk.Frame(panel, background=bg)
+        key_row.pack(fill="x")
+        self.key_entry = ttk.Entry(key_row, textvariable=self.key, show="*")
+        self.key_entry.pack(side="left", fill="x", expand=True, ipady=4)
+        paste_button = ttk.Button(key_row, text="Вставить", command=self.paste_key,
+                                  style="Secondary.TButton")
+        paste_button.pack(side="left", padx=(8, 0))
+        self.inputs.extend((self.key_entry, paste_button))
+        if sys.platform == "darwin":
+            self.key_entry.bind("<Command-KeyPress>", self.paste_key_shortcut, add="+")
         wrapped(panel, "Пустое поле → POLZA_API_KEY из окружения. Ключ не сохраняется.",
                 color=muted).pack(anchor="w", pady=(5, 10))
         label(panel, "Локальный порт", font=("TkDefaultFont", 11, "bold")).pack(anchor="w", pady=(0, 4))
@@ -282,6 +289,26 @@ class Launcher:
         wrapped(panel, textvariable=self.update_status, color=muted).pack(anchor="w", pady=(5, 0))
         self.update_controls()
         root.after(100, self.tick)
+
+    def paste_key(self):
+        """Read the clipboard only on an explicit paste action; never log its content."""
+        if self.state != "idle" or self.key_entry.instate(["disabled"]) or self.key_entry.instate(["readonly"]):
+            return
+        try:
+            text = self.root.clipboard_get()
+        except tk.TclError:
+            self.status.set("Не удалось прочитать буфер обмена.")
+            return
+        if self.key_entry.selection_present():
+            self.key_entry.delete("sel.first", "sel.last")
+        self.key_entry.insert("insert", text)
+        self.key_entry.focus_set()
+
+    def paste_key_shortcut(self, event):
+        # macOS may report the Cyrillic symbol on the physical V key.
+        if event.keysym in ("v", "V", "Cyrillic_em", "Cyrillic_EM") or event.char in ("v", "V", "м", "М"):
+            self.paste_key()
+            return "break"
 
     def check_updates(self):
         if self.update_checking:
