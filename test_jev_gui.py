@@ -37,7 +37,6 @@ class GuiTests(unittest.TestCase):
         obj.review_enabled = Var(False)
         obj.review_token = Var('')
         obj.review_address = Var('')
-        obj._review_token = ''
         obj.update_controls = MagicMock()
         return obj
 
@@ -92,7 +91,7 @@ class GuiTests(unittest.TestCase):
         self.assertEqual(obj.review_token.get(), '')
         generate.assert_not_called()
 
-    def test_review_token_is_fresh_private_and_shown_only_on_ready(self):
+    def test_review_token_is_fresh_private_and_address_shown_only_on_ready(self):
         obj = self.launcher()
         obj.review_enabled.set(True)
         obj.auto_setup.set(False)
@@ -110,7 +109,8 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(kwargs['env']['OTHER'], 'preserved')
             self.assertEqual(os.environ['JEV_REVIEW_TOKEN'], 'old')
             self.assertNotIn(tokens[0], str(args))
-            self.assertEqual(obj.review_token.get(), '')
+            self.assertEqual(obj.review_token.get(), tokens[0])
+            self.assertEqual(obj.review_address.get(), '')
             processes[0].poll.return_value = None
             obj.events.put('ready')
             obj.tick()
@@ -118,7 +118,6 @@ class GuiTests(unittest.TestCase):
             self.assertEqual(obj.review_address.get(), 'Локальная страница: http://127.0.0.1:8787/jev-review')
             obj.stop()
             self.assertEqual(obj.review_token.get(), '')
-            self.assertEqual(obj._review_token, '')
             self.assertEqual(obj.review_address.get(), '')
             self.assertFalse(obj.review_enabled.get())
             processes[0].poll.return_value = 0
@@ -140,12 +139,24 @@ class GuiTests(unittest.TestCase):
         process.poll.return_value = 1
         obj.tick()
         self.assertEqual(obj.state, 'idle')
-        self.assertEqual(obj._review_token, '')
         self.assertEqual(obj.review_token.get(), '')
         with patch.object(gui.subprocess, 'Popen', side_effect=OSError):
             obj.start()
-        self.assertEqual(obj._review_token, '')
         self.assertEqual(obj.review_address.get(), '')
+
+    def test_close_clears_review_access_and_stops_owned_process(self):
+        obj = self.launcher()
+        obj.review_enabled.set(True)
+        obj.review_token.set('secret')
+        obj.review_address.set('http://127.0.0.1:8787/jev-review')
+        obj.process = MagicMock()
+        obj.state = 'running'
+        obj.close()
+        self.assertTrue(obj.closing)
+        self.assertFalse(obj.review_enabled.get())
+        self.assertEqual(obj.review_token.get(), '')
+        self.assertEqual(obj.review_address.get(), '')
+        obj.process.terminate.assert_called_once_with()
 
     def test_review_enabled_with_frozen_worker_inherits_environment(self):
         obj = self.launcher()
@@ -176,7 +187,6 @@ class GuiTests(unittest.TestCase):
         obj.deadline = 0
         obj.tick()
         self.assertEqual(obj.state, 'stopping')
-        self.assertEqual(obj._review_token, '')
         self.assertEqual(obj.review_token.get(), '')
         process.terminate.assert_called_once_with()
 
